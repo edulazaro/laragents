@@ -10,6 +10,7 @@ use EduLazaro\Laragents\Events\ToolInvoked;
 use EduLazaro\Laragents\Models\ChatMessage;
 use EduLazaro\Laragents\Models\ChatSession;
 use EduLazaro\Laragents\Contracts\Redactor;
+use EduLazaro\Laragents\Tools\Tool;
 use EduLazaro\Laragents\Tools\ToolContext;
 use EduLazaro\Laragents\Tools\ToolRegistry;
 use Illuminate\Support\Facades\Event;
@@ -161,6 +162,8 @@ class AgentLoop
                 $encoded = $this->encodeResult($result);
 
                 if ($persist) {
+                    $this->warnIfLargePersistent($session, $name, $encoded);
+
                     $this->store($session, 'tool', $encoded, [
                         'tool_name' => $name,
                         'tool_call_id' => $callId,
@@ -256,6 +259,37 @@ class AgentLoop
             'role' => $role,
             'content' => $content,
             'metadata' => $metadata,
+        ]);
+    }
+
+    /**
+     * Log a persistent tool result big enough to suggest the tool should not persist.
+     *
+     * A kept result travels on every turn from then on. Here it is logged once, when it is
+     * stored, instead of on every turn that sends it.
+     *
+     * @param ChatSession $session
+     * @param string $name
+     * @param string $encoded
+     * @return void
+     */
+    protected function warnIfLargePersistent(ChatSession $session, string $name, string $encoded): void
+    {
+        if (! $this->registry->get($name)?->persistsInHistory()) {
+            return;
+        }
+
+        // The same estimate HistoryCompressor budgets with.
+        $tokens = (int) ceil(mb_strlen($encoded) / 4);
+
+        if ($tokens < Tool::LARGE_PERSISTENT_RESULT_TOKENS) {
+            return;
+        }
+
+        Log::warning('laragents: persistent tool result is large', [
+            'tool' => $name,
+            'estimated_tokens' => $tokens,
+            'session_id' => $session->id,
         ]);
     }
 

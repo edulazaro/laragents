@@ -99,7 +99,7 @@ unable to tell them apart and the user reading the wrong message half the time.
     Clients\FailoverClient     one provider, then the next, on a rate limit
     Clients\OpenAiEmbedClient  optional, for semantic recall
 
-    Tools\Tool                 extend it, write two methods
+    Tools\Tool                 extend it, write two methods; say if its result is the subject
     Tools\ToolRegistry         registration and tag filtering
     Tools\ToolContext          whatever your tools need, carried opaquely
     Tools\SaveMemoryTool       lets the model remember on purpose
@@ -117,6 +117,55 @@ unable to tell them apart and the user reading the wrong message half the time.
     Contracts\Redactor         optional PII redaction, via edulazaro/laranon
     Concerns\ResolvesRedactor  whether a session gets redacted, in one place
     Capabilities\Capability    things the provider does on its own side
+
+## A tool whose result is the subject
+
+The history a provider gets is prose: the tool calls and their results stay in the turn that
+produced them, because replaying a search turn after turn is how a loop starts re-reading its
+own plumbing.
+
+Some tools do not produce plumbing. They produce the thing being talked about: a hand of cards
+dealt, a set of matches computed, a draft written. The model names part of it in one message and
+discusses the rest in the next, and by then the result is gone, so it only knows what it happened
+to write down already.
+
+That does not fail loudly. The model does not say it is missing something, it fills the gap in,
+plausibly, and the first person to notice is whoever has the real thing on screen. It showed up
+on a ten-card tarot spread: the first five positions read correctly and the last five invented.
+
+A tool says so itself:
+
+```php
+class DealCards extends Tool
+{
+    public function persistsInHistory(): bool
+    {
+        return true;
+    }
+}
+```
+
+Its calls then travel with the conversation, in the place they were written:
+
+- **As the pair they were written as**: the assistant turn carrying the call, and the result
+  answering it by id. A result on its own is rejected by both OpenAI and Anthropic. If the same
+  turn also called a tool that does not persist, only the kept call goes.
+- **Never summarised**: a summary written by a model is exactly where a hand of cards loses a
+  card. They do count towards the history budget, because they are sent like everything else.
+- **Dropped once they fall behind the summary, except the latest of each tool.** A hand dealt
+  twenty messages ago is no longer the subject, and leaving it out invents nothing. The latest
+  one still is, so it always goes. What persists is capped at the recent turns plus one call per
+  tool.
+- **Across providers**: the history is stored in one shape and each client translates it, so a
+  hand dealt by one provider is read by the other, which is what a failover does.
+
+Opt in only for a **small** result that **is** the subject. A search over a legal corpus is the
+opposite case: the model cites what it uses, and replaying dozens of fragments every turn costs a
+lot and adds nothing. A persistent result over `Tool::LARGE_PERSISTENT_RESULT_TOKENS` (2,000,
+estimated) logs `laragents: persistent tool result is large` when it is stored.
+
+Default `false`, which is what this package always did.
+
 ## Memory
 
 Three axes, and keeping them apart is what makes it reusable:
@@ -520,6 +569,14 @@ $this->assertStringContainsString('Acme', $chat->lastPrompt());
 the content, an array is encoded as JSON, a `Response` is used as given. It checks
 the schema the same way the real clients do, so a test cannot pass on a schema the
 provider would reject.
+
+It does not check the shape of the conversation, and that has already let a broken
+history through every test. `tests/Live` sends the real thing to both providers and is
+not in the default suite, because it costs money:
+
+```bash
+LARAGENTS_LIVE_OPENAI_KEY=… LARAGENTS_LIVE_ANTHROPIC_KEY=… vendor/bin/phpunit tests/Live
+```
 
 ## Configuration
 

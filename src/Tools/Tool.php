@@ -29,6 +29,9 @@ use Illuminate\JsonSchema\Serializer;
  */
 abstract class Tool
 {
+    /** Estimated tokens from which a persistent result is logged: see `persistsInHistory()`. */
+    public const LARGE_PERSISTENT_RESULT_TOKENS = 2000;
+
     /**
      * The name the model calls it by, snake_case.
      *
@@ -60,6 +63,41 @@ abstract class Tool
      * @return bool
      */
     public function isAction(): bool
+    {
+        return false;
+    }
+
+    /**
+     * Whether this tool's result is the subject of the conversation rather than a step on
+     * the way to it, and so has to survive the turn that produced it.
+     *
+     * The history a provider gets leaves tool results out, and for most tools that is right:
+     * a search, a lookup, an API call are plumbing, and replaying them turn after turn is how
+     * a loop starts re-reading its own. But some tools produce the thing being talked ABOUT.
+     * A hand of cards dealt, a set of matches computed, a document drafted: the model names
+     * part of it in one message and discusses the rest in the next, and with the result gone
+     * it only knows what it happened to have written down already.
+     *
+     * What that looks like is worth knowing, because it does not fail loudly. The model does
+     * not say it is missing something: it fills the gap in, plausibly, and the first person to
+     * notice is whoever has the real thing on screen. Seen in production on a ten-card spread,
+     * where the first five were read correctly and the last five were invented.
+     *
+     * Opt in only for a SMALL result that IS the subject. A search over a legal corpus is the
+     * opposite case: the model reads the hits, cites what it uses, and its answer is what
+     * matters; replaying dozens of fragments on every turn costs a lot and adds nothing. A
+     * persistent result past `LARGE_PERSISTENT_RESULT_TOKENS` is logged as a warning when it
+     * is stored, so a tool that opted in by mistake shows up in the log and not in the bill.
+     *
+     * What travels: the assistant call and its result, as the pair they were written as, from
+     * the verbatim window on, plus the latest call of each persistent tool even behind it.
+     * Older ones are dropped, never summarised.
+     *
+     * Default false, which is the behaviour this package always had.
+     *
+     * @return bool
+     */
+    public function persistsInHistory(): bool
     {
         return false;
     }

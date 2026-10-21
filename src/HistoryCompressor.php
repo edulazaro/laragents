@@ -5,7 +5,10 @@ namespace EduLazaro\Laragents;
 use EduLazaro\Laragents\Concerns\ResolvesRedactor;
 use EduLazaro\Laragents\Contracts\ChatClient;
 use EduLazaro\Laragents\Jobs\DistilMemories;
+use EduLazaro\Laragents\Models\ChatMessage;
 use EduLazaro\Laragents\Models\ChatSession;
+use EduLazaro\Laragents\Tools\Tool;
+use EduLazaro\Laragents\Tools\ToolRegistry;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -23,11 +26,18 @@ use Illuminate\Support\Facades\Log;
  *     lives and a summary of "what we just said" is where these systems get vague.
  *   - It never touches tool calls or their results. Those belong to the turn that
  *     produced them; replaying them across turns is how a loop starts re-reading its own
- *     plumbing.
+ *     plumbing. The exception is a tool that says its result is the subject rather than a
+ *     step towards it (`Tool::persistsInHistory()`): a hand of cards dealt, a set of
+ *     matches computed. Those come through as the call and result they were written as,
+ *     and are never summarised: an old one is dropped instead, except the latest of each
+ *     tool, which is what is still on the table.
  */
 class HistoryCompressor
 {
     use ResolvesRedactor;
+
+    /** @var array<int, string>|null Resolved once per instance. */
+    private ?array $persistent = null;
 
     /**
      * @param ChatClient $client
@@ -40,7 +50,189 @@ class HistoryCompressor
         /** Cheap model: this is summarisation, not the conversation. */
         protected string $model = 'gpt-4o-mini',
         protected string $language = 'English',
+        /** Which tools keep their results. Null resolves the container's registry. */
+        protected ?ToolRegistry $tools = null,
     ) {}
+
+    /**
+     * The calls to persistent tools, each with the assistant turn that made it, oldest first.
+     *
+     * A result goes back as the pair it was written as: the assistant message carrying the
+     * call, and the tool message answering it by id. A result on its own is rejected by
+     * every provider (OpenAI wants the call right before it, Anthropic a `tool_use` with the
+     * same id), so one whose call cannot be found is left out rather than sent broken.
+     *
+     * @param ChatSession $session
+     * @return array<int, array{parent: ChatMessage, results: array<int, ChatMessage>}> Keyed by the parent's id.
+     */
+    protected function keptCalls(ChatSession $session): array
+    {
+        $persistent = $this->persistentTools();
+
+        if ($persistent === []) {
+            return [];
+        }
+
+        $results = $session->messages()
+            ->where('role', 'tool')
+            ->whereIn('metadata->tool_name', $persistent)
+            ->orderBy('id')
+            ->get();
+
+        $calls = [];
+
+        foreach ($results as $result) {
+            $callId = $result->metadata['tool_call_id'] ?? null;
+
+            if (! $callId) {
+                continue;
+            }
+
+            // The loop stores the assistant turn right before its results, so the closest
+            // assistant message before a result is the one that asked for it.
+            $parent = $session->messages()
+                ->where('role', 'assistant')
+                ->where('id', '<', $result->id)
+                ->orderByDesc('id')
+                ->first();
+
+            $asked = collect($parent?->metadata['tool_calls'] ?? [])
+                ->contains(fn ($call) => ($call['id'] ?? null) === $callId);
+
+            if (! $asked) {
+                continue;
+            }
+
+            $calls[$parent->id] ??= ['parent' => $parent, 'results' => []];
+            $calls[$parent->id]['results'][] = $result;
+        }
+
+        return $calls;
+    }
+
+    /**
+     * The kept calls that travel: all of them from the start of the verbatim window on, and
+     * the latest of each tool even when it fell behind it.
+     *
+     * The older ones are DROPPED, not summarised. A summary is where a hand of cards loses a
+     * card, while leaving out a hand dealt twenty messages ago invents nothing: by then it is
+     * no longer the subject. The latest one of each tool still is, so it always goes. That
+     * puts a ceiling on what persists: the recent turns plus one call per tool.
+     *
+     * @param array<int, array{parent: ChatMessage, results: array<int, ChatMessage>}> $calls
+     * @param int|null $windowStart Id of the first message going through verbatim, if any.
+     * @return array<int, array{parent: ChatMessage, results: array<int, ChatMessage>}>
+     */
+    protected function keptToSend(array $calls, ?int $windowStart): array
+    {
+        $latest = [];
+
+        foreach ($calls as $parentId => $call) {
+            foreach ($call['results'] as $result) {
+                $latest[$result->metadata['tool_name']] = $result->id;
+            }
+        }
+
+        $sent = [];
+
+        foreach ($calls as $parentId => $call) {
+            $inWindow = $windowStart !== null && $parentId >= $windowStart;
+
+            $results = array_values(array_filter(
+                $call['results'],
+                fn (ChatMessage $result) => $inWindow || $latest[$result->metadata['tool_name']] === $result->id,
+            ));
+
+            if ($results !== []) {
+                $sent[$parentId] = ['parent' => $call['parent'], 'results' => $results];
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
+     * The verbatim messages and the kept calls, back in the order they were written.
+     *
+     * By id and not appended at the end, because a result read out of its place in the
+     * exchange is a result the model has to guess the moment of. Each call goes with its
+     * results right behind it, which both providers require.
+     *
+     * @param \Illuminate\Support\Collection<int, ChatMessage> $verbatim
+     * @param array<int, array{parent: ChatMessage, results: array<int, ChatMessage>}> $kept
+     * @return array<int, array<string, mixed>>
+     */
+    protected function interleave(\Illuminate\Support\Collection $verbatim, array $kept): array
+    {
+        $entries = [];
+
+        foreach ($verbatim as $message) {
+            $entries[$message->id] = [['role' => $message->role, 'content' => $message->content]];
+        }
+
+        foreach ($kept as $parentId => $call) {
+            $ids = array_map(fn (ChatMessage $result) => $result->metadata['tool_call_id'], $call['results']);
+
+            // Only the calls being answered here. If the same turn also called a tool that does
+            // not persist, its call goes too and OpenAI rejects a call with no result.
+            $toolCalls = array_values(array_filter(
+                $call['parent']->metadata['tool_calls'],
+                fn ($toolCall) => in_array($toolCall['id'] ?? null, $ids, true),
+            ));
+
+            // Its prose only when it is going through verbatim anyway. Behind the window the
+            // summary already has it, and saying it twice is saying it louder.
+            $content = isset($entries[$parentId]) ? $call['parent']->content : null;
+
+            $entries[$parentId] = [['role' => 'assistant', 'content' => $content ?: null, 'tool_calls' => $toolCalls]];
+
+            foreach ($call['results'] as $result) {
+                $entries[$parentId][] = [
+                    'role' => 'tool',
+                    'tool_call_id' => $result->metadata['tool_call_id'],
+                    'content' => $result->content,
+                ];
+            }
+        }
+
+        ksort($entries);
+
+        return array_merge(...array_values($entries) ?: [[]]);
+    }
+
+    /**
+     * What a run of messages costs in the budget, tool calls included.
+     *
+     * @param array<int, array<string, mixed>> $entries
+     * @return int
+     */
+    protected function tokensOf(array $entries): int
+    {
+        return array_sum(array_map(
+            fn (array $entry) => $this->estimateTokens((string) ($entry['content'] ?? ''))
+                + (isset($entry['tool_calls']) ? $this->estimateTokens(json_encode($entry['tool_calls'])) : 0),
+            $entries,
+        ));
+    }
+
+    /**
+     * The names of the tools whose results stay in the history.
+     *
+     * Resolved once, from the registry given or the container's, so an app that registers
+     * its tools normally gets this without wiring anything.
+     *
+     * @return array<int, string>
+     */
+    protected function persistentTools(): array
+    {
+        return $this->persistent ??= array_values(array_map(
+            fn (Tool $tool) => $tool->name(),
+            array_filter(
+                ($this->tools ?? app(ToolRegistry::class))->all(),
+                fn (Tool $tool) => $tool->persistsInHistory(),
+            ),
+        ));
+    }
 
     /**
      * @return array messages ready to send
@@ -54,7 +246,8 @@ class HistoryCompressor
             ['role' => 'system', 'content' => $systemPrompt],
         ];
 
-        // Only prose. Tool plumbing is deliberately excluded, see the class docblock.
+        // Only prose. The rest of the tool plumbing is deliberately excluded, see the class
+        // docblock.
         $all = $session->messages()
             ->where(function ($query) {
                 $query->where('role', 'user')
@@ -65,7 +258,13 @@ class HistoryCompressor
             ->orderBy('id')
             ->get();
 
-        if ($all->isEmpty()) {
+        // And the calls to the tools that said their result is the subject rather than a
+        // step. They go through SEPARATELY and never reach `compress()`: a summary written by
+        // a model is exactly where a hand of cards loses a card, which is the failure this
+        // whole thing exists to stop.
+        $calls = $this->keptCalls($session);
+
+        if ($all->isEmpty() && $calls === []) {
             return $messages;
         }
 
@@ -82,24 +281,24 @@ class HistoryCompressor
             ? $older->filter(fn ($m) => $m->id > $compressedUntilId)->values()
             : $older;
 
-        $budget = $this->estimateTokens($summary)
-            + $pending->sum(fn ($m) => $this->estimateTokens((string) $m->content))
-            + $recent->sum(fn ($m) => $this->estimateTokens((string) $m->content));
+        $verbatim = $pending->concat($recent);
+        $history = $this->interleave($verbatim, $this->keptToSend($calls, $verbatim->first()?->id));
 
-        if ($budget <= $maxHistoryTokens) {
+        // The kept calls count, because they are sent like everything else. Leaving them out
+        // would let a conversation carrying several large ones sail past the budget without
+        // the budget noticing.
+        $budget = $this->estimateTokens($summary) + $this->tokensOf($history);
+
+        // With nothing pending there is nothing new to fold in, and compressing would only
+        // re-summarise the summary: a paid call that cannot bring the budget down, because
+        // what is over then is the recent turns or the kept calls, and neither is ever
+        // compressed. Without this, a large kept result paid for that call on every turn.
+        if ($budget <= $maxHistoryTokens || $pending->isEmpty()) {
             if ($summary !== '') {
                 $messages[] = ['role' => 'system', 'content' => $this->summaryHeading() . $summary];
             }
 
-            foreach ($pending as $message) {
-                $messages[] = ['role' => $message->role, 'content' => $message->content];
-            }
-
-            foreach ($recent as $message) {
-                $messages[] = ['role' => $message->role, 'content' => $message->content];
-            }
-
-            return $messages;
+            return array_merge($messages, $history);
         }
 
         $summary = $this->compress($session, $summary, $pending->all());
@@ -120,11 +319,9 @@ class HistoryCompressor
 
         $messages[] = ['role' => 'system', 'content' => $this->summaryHeading() . $summary];
 
-        foreach ($recent as $message) {
-            $messages[] = ['role' => $message->role, 'content' => $message->content];
-        }
-
-        return $messages;
+        // The window has moved up to the recent turns, so the kept calls behind it drop out
+        // now, except the latest of each tool.
+        return array_merge($messages, $this->interleave($recent, $this->keptToSend($calls, $recent->first()?->id)));
     }
 
     /**
