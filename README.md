@@ -496,9 +496,10 @@ breaks on someone else's setup.
 ## Answers in a shape
 
 Pass a `schema` and the answer comes back in that shape, guaranteed by the provider
-rather than asked for in the prompt. OpenAI does it with `response_format`; Anthropic
-has no such thing, so it declares one tool whose input schema IS the shape and leaves
-the model no choice but to call it.
+rather than asked for in the prompt: `response_format` on OpenAI, structured outputs
+(`output_config.format`) on Anthropic. Either way the answer is the text in
+`->content`, and tools can go in the same call: the model calls them as usual and
+answers in the shape at the end.
 
 Strict mode is on unless you say otherwise, and it has two requirements that are easy
 to miss: every object needs `additionalProperties: false`, and **it has no optional
@@ -529,7 +530,9 @@ Strict schema at `schema.properties.findings.items` leaves out of `required`: sc
 Both clients check the same thing, even though only one of the two APIs would have
 complained. Otherwise a schema written against Claude works until the day somebody
 switches provider, and then it breaks in production with a 400. Pass `strict: false`
-in the schema to call without any of this.
+in the schema to skip the check. That loosens OpenAI only: Anthropic's structured
+outputs are always strict, and an object without `additionalProperties: false` is a 400
+there whatever you pass.
 
 ## Picking a provider
 

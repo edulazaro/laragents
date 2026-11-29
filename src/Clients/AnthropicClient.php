@@ -123,30 +123,24 @@ class AnthropicClient implements ChatClient
             'messages' => $anthropicMessages,
         ];
 
-        // Anthropic has no response_format. Its documented way to guarantee a shape is
-        // to declare one tool whose input schema IS that shape and leave the model no
-        // choice but to call it; the arguments then come back already validated.
-        //
-        // Which means a schema and a tool loop are mutually exclusive here: the model
-        // is being forced into one call, so it cannot reach for anything else. The
-        // caller asked for an answer in a shape, not for a conversation.
+        // Structured outputs: the answer comes back as text that IS the shape, guaranteed
+        // by the API like OpenAI's response_format. It used to be a forced tool whose input
+        // schema was the shape, which Opus 5.5, Sonnet 5.5 and Fable 5.1 and later reject
+        // with a 400 (forced tool_choice is gone there). This works on every model still
+        // served, checked against the live API on 29 Nov 2026, and it leaves the tools
+        // free: the model can call them and still answer in the shape at the end.
         if ($schema) {
-            $name = $schema['name'] ?? 'response';
-
-            // Esta API no tiene modo estricto y aceptaria el esquema como venga. Se
-            // comprueba igual, para que el mismo esquema pase o falle en los dos
-            // proveedores y no se descubra al cambiar de uno a otro.
+            // The API is strict whatever the caller says: an object without
+            // `additionalProperties: false` is a 400. Checked here too, so the same schema
+            // passes or fails on both providers and nobody finds out by switching.
             if ($schema['strict'] ?? true) {
                 StrictSchema::assert($schema['schema'] ?? $schema);
             }
 
-            $body['tools'] = [[
-                'name' => $name,
-                'description' => 'Return the answer in this shape.',
-                'input_schema' => $schema['schema'] ?? $schema,
+            $body['output_config'] = ['format' => [
+                'type' => 'json_schema',
+                'schema' => $schema['schema'] ?? $schema,
             ]];
-
-            $body['tool_choice'] = ['type' => 'tool', 'name' => $name];
         }
 
         // Per-model, not per-provider. See ModelCapabilities: Opus 4.8 rejects it and
@@ -251,11 +245,6 @@ class AnthropicClient implements ChatClient
                 // no text, so an empty reasoning does not mean it did not think: it
                 // means it did not say. The tokens were billed either way.
                 $reasoning .= $block['thinking'] ?? '';
-            } elseif ($type === 'tool_use' && $schema) {
-                // The forced call IS the answer. Handed back as text, so a caller
-                // decoding a schema-backed reply reads response->content either way,
-                // whichever provider served it.
-                $content = json_encode($block['input'] ?? new \stdClass(), JSON_UNESCAPED_UNICODE);
             } elseif ($type === 'tool_use') {
                 $toolCalls[] = [
                     'id' => $block['id'] ?? '',
