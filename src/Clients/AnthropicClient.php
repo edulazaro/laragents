@@ -33,8 +33,13 @@ class AnthropicClient implements ChatClient
      */
     public const CACHE_MARKER = "\n\n<<<LARAGENTS_CACHE_BREAKPOINT>>>\n\n";
 
-    /** The Messages API REQUIRES max_tokens, so there has to be one. */
-    private const DEFAULT_MAX_TOKENS = 2000;
+    /**
+     * The Messages API REQUIRES max_tokens, so there has to be one. A ceiling and not a
+     * budget: only what is generated is billed. It was 2000, and on the models that think
+     * by default the thinking counts against it, so a long answer came back cut.
+     * 16000 leaves room for both and keeps a request without streaming a sane length.
+     */
+    private const DEFAULT_MAX_TOKENS = 16000;
 
     /**
      * @param UsageRecorder $usage

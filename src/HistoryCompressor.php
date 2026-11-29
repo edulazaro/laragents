@@ -318,7 +318,21 @@ class HistoryCompressor
             return array_merge($messages, $history);
         }
 
-        $summary = $this->compress($session, $summary, $pending->all());
+        $compressed = $this->compress($session, $summary, $pending->all());
+
+        // No summary came back, so nothing moves. Marking the pending turns as summarised
+        // would drop them from every later replay without them being in any summary: the
+        // conversation would forget them for good. Sent as they are this once, over the
+        // budget, and tried again next turn.
+        if ($compressed === null) {
+            if ($summary !== '') {
+                $messages[] = ['role' => 'system', 'content' => $this->summaryHeading() . $summary];
+            }
+
+            return array_merge($messages, $history);
+        }
+
+        $summary = $compressed;
 
         $lastCompressedId = $pending->isNotEmpty() ? $pending->last()->id : $compressedUntilId;
 
@@ -364,11 +378,19 @@ class HistoryCompressor
     }
 
     /**
-     * Failure here returns the PREVIOUS summary rather than throwing. Losing the summary
-     * would silently drop everything the conversation established, whereas keeping a
-     * slightly stale one costs a little context and nothing else.
+     * The new summary, or null when there is none to store.
+     *
+     * Null rather than an exception, and rather than the previous summary: the caller has to
+     * know nothing was summarised, or it marks the pending turns as covered and they are
+     * gone. A reply cut by the token cap or left empty counts as no summary too, because a
+     * summary that stops halfway loses whatever it did not get to.
+     *
+     * @param ChatSession $session
+     * @param string $currentSummary
+     * @param array<int, mixed> $toCompress
+     * @return string|null
      */
-    protected function compress(ChatSession $session, string $currentSummary, array $toCompress): string
+    protected function compress(ChatSession $session, string $currentSummary, array $toCompress): ?string
     {
         if (empty($toCompress) && $currentSummary === '') {
             return '';
@@ -415,6 +437,15 @@ class HistoryCompressor
                 subject: $session,
             );
 
+            if ($response->wasTruncated() || trim($response->content) === '') {
+                Log::error('laragents: history compression returned no usable summary', [
+                    'session_id' => $session->id,
+                    'finish_reason' => $response->finishReason,
+                ]);
+
+                return null;
+            }
+
             // Restored BEFORE it is returned, because the caller stores it. The mapping
             // is a first-seen counter that dies with this call, so a summary saved with
             // the markers still in it could never be read back: next turn's «AP_1» is a
@@ -426,7 +457,7 @@ class HistoryCompressor
                 'error' => $e->getMessage(),
             ]);
 
-            return $currentSummary;
+            return null;
         }
     }
 }
