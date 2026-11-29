@@ -551,6 +551,19 @@ There is no per-provider default model on purpose: `$model` is required on `chat
 for the reason the contract spells out, and a default is something you fall into
 without deciding.
 
+The one call that does pick for you is the history summary, because nothing of yours
+makes it: `HistoryCompressor` uses `laragents.chat.summary_model`, and with that unset
+a cheap model of the bound client's provider, `claude-haiku-5-5` on Anthropic and
+`gpt-4o-mini` otherwise. Set it, and `summary_language`, when you want something else:
+
+```php
+// config/laragents.php
+'chat' => [
+    'summary_model' => 'claude-haiku-5-5',
+    'summary_language' => 'Spanish',
+],
+```
+
 ## Testing against it
 
 `FakeChatClient` puts itself in the container, answers what you queued and keeps

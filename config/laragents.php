@@ -16,7 +16,9 @@ return [
     |--------------------------------------------------------------------------
     | No model names live here on purpose. Each call declares the model it uses, at
     | the call site, as a required argument. Inferring it from config or from the
-    | operation name is how a rename ends up changing what a feature costs.
+    | operation name is how a rename ends up changing what a feature costs. The
+    | exceptions are the calls the package makes on its own, which have no call site
+    | of yours: the summary below and `memory.model`.
     */
 
     'chat' => [
@@ -53,6 +55,13 @@ return [
 
         // Messages never compressed, however long the conversation gets.
         'recent_messages_min' => 4,
+
+        // Who writes that summary, and in which language. Null takes a cheap model of
+        // the bound client's provider: claude-haiku-5-5 on Anthropic, gpt-4o-mini on
+        // anything else. A model the client does not serve fails, and the failure keeps
+        // the old summary, so a long chat simply stops being summarised.
+        'summary_model' => null,
+        'summary_language' => 'English',
 
         // Output cap per call, or null for none. Careful: on a reasoning model this
         // budget also covers the thinking you never see, so a number sized for the

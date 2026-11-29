@@ -2,6 +2,7 @@
 
 namespace EduLazaro\Laragents;
 
+use EduLazaro\Laragents\Clients\AnthropicClient;
 use EduLazaro\Laragents\Concerns\ResolvesRedactor;
 use EduLazaro\Laragents\Contracts\ChatClient;
 use EduLazaro\Laragents\Jobs\DistilMemories;
@@ -41,18 +42,34 @@ class HistoryCompressor
 
     /**
      * @param ChatClient $client
-     * @param string $model
-     * @param string $language
+     * @param string|null $model Null reads `laragents.chat.summary_model`, see summaryModel().
+     * @param string|null $language Null reads `laragents.chat.summary_language`.
      * @return void
      */
     public function __construct(
         protected ChatClient $client,
-        /** Cheap model: this is summarisation, not the conversation. */
-        protected string $model = 'gpt-4o-mini',
-        protected string $language = 'English',
+        protected ?string $model = null,
+        protected ?string $language = null,
         /** Which tools keep their results. Null resolves the container's registry. */
         protected ?ToolRegistry $tools = null,
     ) {}
+
+    /**
+     * Who writes the summary: what was passed, then the config, then a cheap model of the
+     * bound client's provider, since this is summarising and not the conversation.
+     *
+     * Not one fixed default. `gpt-4o-mini` sent through the Anthropic client is a model it
+     * does not serve, the call fails, the failure keeps the previous summary, and a long
+     * chat on Claude quietly stopped being summarised.
+     *
+     * @return string
+     */
+    protected function summaryModel(): string
+    {
+        return $this->model
+            ?: (config('laragents.chat.summary_model')
+            ?: ($this->client instanceof AnthropicClient ? 'claude-haiku-5-5' : 'gpt-4o-mini'));
+    }
 
     /**
      * The calls to persistent tools, each with the assistant turn that made it, oldest first.
@@ -374,7 +391,7 @@ class HistoryCompressor
             . "- Actions already taken and how they turned out\n\n"
             . $previous
             . "New messages to fold in:\n{$transcript}\n"
-            . "Write a concise summary in {$this->language}, 500 words at most.";
+            . "Write a concise summary in " . ($this->language ?: config('laragents.chat.summary_language', 'English')) . ", 500 words at most.";
 
         $messages = [
             ['role' => 'system', 'content' => 'You summarise conversations precisely and concisely.'],
@@ -391,7 +408,7 @@ class HistoryCompressor
         try {
             $response = $this->client->chat(
                 messages: $redactor ? $redactor->outbound($messages) : $messages,
-                model: $this->model,
+                model: $this->summaryModel(),
                 owner: $session->tenant,
                 actor: $session->actor,
                 operation: 'chat_compression',
