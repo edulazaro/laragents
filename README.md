@@ -554,10 +554,11 @@ There is no per-provider default model on purpose: `$model` is required on `chat
 for the reason the contract spells out, and a default is something you fall into
 without deciding.
 
-The one call that does pick for you is the history summary, because nothing of yours
-makes it: `HistoryCompressor` uses `laragents.chat.summary_model`, and with that unset
-a cheap model of the bound client's provider, `claude-haiku-5-5` on Anthropic and
-`gpt-4o-mini` otherwise. Set it, and `summary_language`, when you want something else:
+The calls that do pick for you are the two the package makes on its own, because
+nothing of yours makes them: the history summary (`laragents.chat.summary_model`) and
+memory distilling (`laragents.memory.model`). With those unset they take a cheap model
+of the bound client's provider, `claude-haiku-5-5` on Anthropic and `gpt-4o-mini`
+otherwise. Set them, and `summary_language`, when you want something else:
 
 ```php
 // config/laragents.php
@@ -566,6 +567,24 @@ a cheap model of the bound client's provider, `claude-haiku-5-5` on Anthropic an
     'summary_language' => 'Spanish',
 ],
 ```
+
+## Pictures and PDFs
+
+Send them as parts of a user message, in OpenAI's shape, and both clients take them:
+OpenAI as they are, Anthropic translated to its `image` and `document` blocks.
+
+```php
+$client->chat([['role' => 'user', 'content' => [
+    ['type' => 'file', 'file' => ['filename' => 'invoice.pdf', 'file_data' => 'data:application/pdf;base64,' . $pdf]],
+    ['type' => 'image_url', 'image_url' => ['url' => 'data:image/jpeg;base64,' . $photo]],
+    ['type' => 'text', 'text' => 'Who issued this invoice?'],
+]]], 'claude-haiku-5-5', schema: $invoice);
+```
+
+A part already in Anthropic's shape goes through untouched, which is how you ask for
+what OpenAI has no words for, like `citations` on a document. An OpenAI `file_id` cannot
+be read by Anthropic and is refused before the call. With privacy on, the text parts are
+redacted like any other content; a picture or a PDF goes as it is.
 
 ## Testing against it
 

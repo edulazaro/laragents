@@ -148,7 +148,8 @@ class MemoryDistiller
 
         $response = $this->client->chat(
             messages: $redactor ? $redactor->outbound($payload) : $payload,
-            model: (string) config('laragents.memory.model', 'gpt-4o-mini'),
+            // Null takes a cheap model of the client's provider, as the summary does.
+            model: (string) (config('laragents.memory.model') ?: ModelCapabilities::cheapModelFor($this->client)),
             owner: $session->tenant,
             actor: $session->actor,
             operation: 'memory_distillation',

@@ -2,7 +2,6 @@
 
 namespace EduLazaro\Laragents;
 
-use EduLazaro\Laragents\Clients\AnthropicClient;
 use EduLazaro\Laragents\Concerns\ResolvesRedactor;
 use EduLazaro\Laragents\Contracts\ChatClient;
 use EduLazaro\Laragents\Jobs\DistilMemories;
@@ -67,8 +66,7 @@ class HistoryCompressor
     protected function summaryModel(): string
     {
         return $this->model
-            ?: (config('laragents.chat.summary_model')
-            ?: ($this->client instanceof AnthropicClient ? 'claude-haiku-5-5' : 'gpt-4o-mini'));
+            ?: (config('laragents.chat.summary_model') ?: ModelCapabilities::cheapModelFor($this->client));
     }
 
     /**

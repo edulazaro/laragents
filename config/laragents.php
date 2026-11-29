@@ -167,9 +167,11 @@ return [
         | Where the markers have to be swapped inside each message. Tool call
         | arguments are in there for a reason: they are restored BEFORE the tool
         | runs, so your tools query the database with real values. Miss this and
-        | they search for "«AP_1»" and quietly find nothing.
+        | they search for "«AP_1»" and quietly find nothing. `content.*.text` is
+        | the text of a message sent as parts; a picture or a PDF goes as it is,
+        | because there is no text in it to redact.
         */
-        'keys' => ['content', 'tool_calls.*.function.arguments'],
+        'keys' => ['content', 'content.*.text', 'tool_calls.*.function.arguments'],
     ],
 
     /*
@@ -203,7 +205,9 @@ return [
     */
 
     'memory' => [
-        'model' => 'gpt-4o-mini',
+        // Null takes a cheap model of the bound client's provider: claude-haiku-5-5 on
+        // Anthropic, gpt-4o-mini on anything else.
+        'model' => null,
         'min_messages' => 4,
         'existing_context' => 30,
         'lock_seconds' => 120,

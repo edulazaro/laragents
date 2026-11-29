@@ -138,7 +138,7 @@ class LaragentsServiceProvider extends ServiceProvider
         // installs laranon at all.
         $this->app->bind(Redactor::class, fn () => new LaranonRedactor(
             except: (array) config('laragents.privacy.except', ['person']),
-            keys: (array) config('laragents.privacy.keys', ['content', 'tool_calls.*.function.arguments']),
+            keys: (array) config('laragents.privacy.keys', ['content', 'content.*.text', 'tool_calls.*.function.arguments']),
         ));
     }
 

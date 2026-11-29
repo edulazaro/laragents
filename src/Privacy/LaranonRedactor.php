@@ -34,7 +34,7 @@ class LaranonRedactor implements RedactorContract
      */
     public function __construct(
         private array $except = ['person'],
-        private array $keys = ['content', 'tool_calls.*.function.arguments'],
+        private array $keys = ['content', 'content.*.text', 'tool_calls.*.function.arguments'],
     ) {
         if (! app()->bound('laranon')) {
             // Loud on purpose. An app that believes it anonymises and does not is worse

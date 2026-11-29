@@ -2,6 +2,9 @@
 
 namespace EduLazaro\Laragents;
 
+use EduLazaro\Laragents\Clients\AnthropicClient;
+use EduLazaro\Laragents\Contracts\ChatClient;
+
 /**
  * Which parameters each model actually accepts.
  *
@@ -113,5 +116,18 @@ final class ModelCapabilities
     public static function supportsOutputCap(string $model): bool
     {
         return ! self::isReasoning($model);
+    }
+
+    /**
+     * The cheap model the package uses for its own background calls (the history summary
+     * and memory distilling) when nothing was configured: one the bound client can serve.
+     * A fixed `gpt-4o-mini` sent through the Anthropic client is a call that always fails.
+     *
+     * @param ChatClient $client
+     * @return string
+     */
+    public static function cheapModelFor(ChatClient $client): string
+    {
+        return $client instanceof AnthropicClient ? 'claude-haiku-5-5' : 'gpt-4o-mini';
     }
 }

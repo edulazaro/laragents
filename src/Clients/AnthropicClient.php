@@ -408,16 +408,70 @@ class AnthropicClient implements ChatClient
                 continue;
             }
 
-            $text = $msg['content'] ?? '';
             $out[] = [
                 'role' => 'user',
-                'content' => is_string($text) ? $text : json_encode($text, JSON_UNESCAPED_UNICODE),
+                'content' => $this->translateContent($msg['content'] ?? ''),
             ];
         }
 
         $flush();
 
         return [$system, $out];
+    }
+
+    /**
+     * A user message's content in Anthropic's blocks.
+     *
+     * Messages arrive in OpenAI's shape, where a picture or a PDF is a part of the content
+     * list. Encoded as JSON, as this used to do, the model got the base64 as text and never
+     * saw the file. A part already in Anthropic's shape (`image`, `document`) goes through
+     * as it is, so a caller can still ask for what OpenAI has no words for, like citations.
+     *
+     * @param mixed $content
+     * @return string|array<int, array<string, mixed>>
+     */
+    protected function translateContent(mixed $content): string|array
+    {
+        if (! is_array($content)) {
+            return (string) $content;
+        }
+
+        $blocks = [];
+
+        foreach ($content as $part) {
+            $type = is_array($part) ? ($part['type'] ?? '') : '';
+
+            $blocks[] = match ($type) {
+                'text' => ['type' => 'text', 'text' => (string) ($part['text'] ?? '')],
+                'image_url' => ['type' => 'image', 'source' => $this->source((string) (is_array($part['image_url'] ?? null) ? ($part['image_url']['url'] ?? '') : ($part['image_url'] ?? '')))],
+                'file' => ['type' => 'document', 'source' => $this->source((string) ($part['file']['file_data'] ?? ''))],
+                'image', 'document' => $part,
+                default => throw new \InvalidArgumentException("Anthropic: no translation for a content part of type `{$type}`."),
+            };
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * Where a picture or a document comes from: a data URL is sent as base64 with its
+     * media type, anything else as a URL for Anthropic to fetch.
+     *
+     * @param string $url
+     * @return array<string, string>
+     */
+    protected function source(string $url): array
+    {
+        if (preg_match('#^data:([^;,]+);base64,(.+)$#s', $url, $m)) {
+            return ['type' => 'base64', 'media_type' => $m[1], 'data' => $m[2]];
+        }
+
+        if ($url === '') {
+            // A `file` part that carries only an OpenAI file_id has nothing Anthropic can read.
+            throw new \InvalidArgumentException('Anthropic: a file part needs its data as a data URL; an OpenAI file_id cannot be sent here.');
+        }
+
+        return ['type' => 'url', 'url' => $url];
     }
 
     /**
