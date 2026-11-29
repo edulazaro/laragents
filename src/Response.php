@@ -23,6 +23,7 @@ class Response
      * @param string $reasoning
      * @param array $citations
      * @param array $segments
+     * @param array $providerBlocks
      * @return void
      */
     public function __construct(
@@ -76,6 +77,19 @@ class Response
          * @var array<int, array{text: string, citations: array<int, array<string, mixed>>}>
          */
         public readonly array $segments = [],
+
+        /**
+         * The turn exactly as Anthropic wrote it, thinking blocks and their signatures
+         * included, when it thought. Only for the loop: a model that called a tool reads
+         * what it was thinking when it called it in the next call of the same run, and a
+         * thinking block is only valid sent back unchanged and in its place.
+         *
+         * Never stored. Across turns the history is rebuilt and summarised, the prefix a
+         * thinking block was signed against is gone, and sending it again is a 400.
+         *
+         * @var array<int, array<string, mixed>>
+         */
+        public readonly array $providerBlocks = [],
     ) {}
 
     /**

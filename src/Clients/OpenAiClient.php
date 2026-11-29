@@ -100,6 +100,14 @@ class OpenAiClient implements ChatClient
             throw new PlanCreditsExhausted($owner->getKey(), $operation);
         }
 
+        // Anthropic's own record of a turn, carried by the loop for that client only. OpenAI
+        // rejects a message field it does not know, which a failover would otherwise hit.
+        $messages = array_map(function (array $message) {
+            unset($message['provider_blocks']);
+
+            return $message;
+        }, $messages);
+
         $body = [
             'model' => $model,
             'messages' => $messages,

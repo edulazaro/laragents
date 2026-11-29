@@ -140,6 +140,9 @@ class AgentLoop
                 'role' => 'assistant',
                 'content' => $content ?: null,
                 'tool_calls' => $toolCalls,
+                // What it was thinking when it asked for these tools, for the next call of
+                // this run only. Not stored: see Response::$providerBlocks.
+                ...($response->providerBlocks !== [] ? ['provider_blocks' => $response->providerBlocks] : []),
             ];
 
             foreach ($toolCalls as $call) {

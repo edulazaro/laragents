@@ -301,6 +301,7 @@ class AnthropicClient implements ChatClient
             reasoning: $reasoning,
             citations: $citations,
             segments: $citations !== [] ? $segments : [],
+            providerBlocks: $this->thought($data['content'] ?? []) ? array_values($data['content']) : [],
         );
 
         if ($owner) {
@@ -389,6 +390,14 @@ class AnthropicClient implements ChatClient
             $flush();
 
             if ($role === 'assistant') {
+                // The turn as the model wrote it, within the run that produced it: the
+                // thinking blocks go back unchanged and where they were, or they are
+                // worthless. AgentLoop hands them over; nothing stored ever carries them.
+                if (! empty($msg['provider_blocks'])) {
+                    $out[] = ['role' => 'assistant', 'content' => $msg['provider_blocks']];
+                    continue;
+                }
+
                 $blocks = [];
                 $text = $msg['content'] ?? null;
 
@@ -426,6 +435,23 @@ class AnthropicClient implements ChatClient
         $flush();
 
         return [$system, $out];
+    }
+
+    /**
+     * Whether a reply carries thinking, the only reason to keep it as it came.
+     *
+     * @param array<int, array<string, mixed>> $blocks
+     * @return bool
+     */
+    protected function thought(array $blocks): bool
+    {
+        foreach ($blocks as $block) {
+            if (in_array($block['type'] ?? '', ['thinking', 'redacted_thinking'], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
