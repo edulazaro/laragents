@@ -63,8 +63,8 @@ return [
         'summary_model' => null,
         'summary_language' => 'English',
 
-        // Output cap per call, or null for none: no cap on OpenAI, and 16000 on
-        // Anthropic, whose API requires one. Careful: on a reasoning model this budget
+        // Output cap per call, or null for none: no cap on OpenAI, and 64000 on
+        // Anthropic, whose API requires one. AgentLoop::run() takes its own per call. Careful: on a reasoning model this budget
         // also covers the thinking you never see, so a number sized for the visible
         // answer can be spent entirely on it. ModelCapabilities drops the cap for the
         // OpenAI ones rather than let that happen; Anthropic cannot drop it.

@@ -56,6 +56,8 @@ class AgentLoop
      *                           side. Switched on here and never seen again: no call
      *                           reaches your server, so they miss the redactor, the usage
      *                           recorder and the empty-streak guard.
+     * @param  int|null  $maxTokens  Output cap for each call of this run. Null reads
+     *                           `laragents.chat.max_response_tokens`.
      */
     public function run(
         array $messages,
@@ -65,6 +67,7 @@ class AgentLoop
         array $tools = [],
         bool $persist = true,
         array $capabilities = [],
+        ?int $maxTokens = null,
     ): Response {
         // The session and the model go in here and not at every call site, so a tool that
         // needs to know which conversation it is in, or which tier it was called on, can
@@ -73,7 +76,7 @@ class AgentLoop
         $context = $context->with('session', $session)->with('model', $model);
 
         $maxIterations = (int) config('laragents.chat.max_tool_iterations', 7);
-        $maxTokens = config('laragents.chat.max_response_tokens');
+        $maxTokens ??= config('laragents.chat.max_response_tokens');
 
         $iteration = 0;
         $last = null;

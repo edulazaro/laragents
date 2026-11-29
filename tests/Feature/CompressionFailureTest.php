@@ -127,7 +127,7 @@ class CompressionFailureTest extends TestCase
 
         [$default, $capped] = array_map(fn ($pair) => $pair[0]->data(), Http::recorded()->all());
 
-        $this->assertSame(16000, $default['max_tokens']);
+        $this->assertSame(64000, $default['max_tokens']);
         $this->assertSame(512, $capped['max_tokens']);
     }
 }
