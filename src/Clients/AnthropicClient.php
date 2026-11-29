@@ -221,6 +221,7 @@ class AnthropicClient implements ChatClient
         $toolCalls = [];
         $reasoning = '';
         $citations = [];
+        $segments = [];
 
         foreach ($data['content'] ?? [] as $block) {
             $type = $block['type'] ?? '';
@@ -228,11 +229,18 @@ class AnthropicClient implements ChatClient
             if ($type === 'text') {
                 $content .= $block['text'] ?? '';
 
-                // Only ever present when the model searched. One answering from memory
-                // cites nothing, and one offering a citation unprompted invented it.
+                // A cited answer comes split at the citations, one text block per piece.
+                // Kept as pieces too, or there is no telling which words a source backs.
+                $segments[] = [
+                    'text' => (string) ($block['text'] ?? ''),
+                    'citations' => array_values($block['citations'] ?? []),
+                ];
+
+                // Only ever present when the model searched or was handed documents with
+                // citations on. One answering from memory cites nothing.
                 foreach ($block['citations'] ?? [] as $citation) {
                     $citations[] = array_filter([
-                        'title' => $citation['title'] ?? null,
+                        'title' => $citation['title'] ?? $citation['document_title'] ?? null,
                         'url' => $citation['url'] ?? null,
                         'text' => $citation['cited_text'] ?? null,
                     ]);
@@ -292,6 +300,7 @@ class AnthropicClient implements ChatClient
             cacheReadTokens: $cacheRead,
             reasoning: $reasoning,
             citations: $citations,
+            segments: $citations !== [] ? $segments : [],
         );
 
         if ($owner) {
@@ -425,7 +434,8 @@ class AnthropicClient implements ChatClient
      * Messages arrive in OpenAI's shape, where a picture or a PDF is a part of the content
      * list. Encoded as JSON, as this used to do, the model got the base64 as text and never
      * saw the file. A part already in Anthropic's shape (`image`, `document`) goes through
-     * as it is, so a caller can still ask for what OpenAI has no words for, like citations.
+     * as it is, so a caller can still ask for what OpenAI has no words for: citations on a
+     * document, or `search_result` blocks for a RAG answer.
      *
      * @param mixed $content
      * @return string|array<int, array<string, mixed>>
@@ -445,7 +455,7 @@ class AnthropicClient implements ChatClient
                 'text' => ['type' => 'text', 'text' => (string) ($part['text'] ?? '')],
                 'image_url' => ['type' => 'image', 'source' => $this->source((string) (is_array($part['image_url'] ?? null) ? ($part['image_url']['url'] ?? '') : ($part['image_url'] ?? '')))],
                 'file' => ['type' => 'document', 'source' => $this->source((string) ($part['file']['file_data'] ?? ''))],
-                'image', 'document' => $part,
+                'image', 'document', 'search_result' => $part,
                 default => throw new \InvalidArgumentException("Anthropic: no translation for a content part of type `{$type}`."),
             };
         }

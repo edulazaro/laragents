@@ -124,6 +124,8 @@ class AgentLoop
                     outputTokens: $this->outputTokens,
                     model: $response->model,
                     finishReason: $response->finishReason,
+                    citations: $this->inboundCitations($response->citations),
+                    segments: $this->inboundSegments($response->segments),
                 );
             }
 
@@ -306,6 +308,38 @@ class AgentLoop
     protected function inbound(string $content): string
     {
         return $this->redactor ? $this->redactor->inbound($content) : $content;
+    }
+
+    /**
+     * Citations with the markers swapped back: a quote from a redacted message comes back
+     * quoting «AP_1».
+     *
+     * @param array<int, array<string, mixed>> $citations
+     * @return array<int, array<string, mixed>>
+     */
+    protected function inboundCitations(array $citations): array
+    {
+        return array_map(function (array $citation) {
+            foreach (['text', 'cited_text'] as $key) {
+                if (is_string($citation[$key] ?? null)) {
+                    $citation[$key] = $this->inbound($citation[$key]);
+                }
+            }
+
+            return $citation;
+        }, $citations);
+    }
+
+    /**
+     * @param array<int, array{text: string, citations: array<int, array<string, mixed>>}> $segments
+     * @return array<int, array{text: string, citations: array<int, array<string, mixed>>}>
+     */
+    protected function inboundSegments(array $segments): array
+    {
+        return array_map(fn (array $segment) => [
+            'text' => $this->inbound($segment['text']),
+            'citations' => $this->inboundCitations($segment['citations']),
+        ], $segments);
     }
 
     /** Tool arguments, restored BEFORE the tools run so they query with real values. */

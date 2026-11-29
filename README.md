@@ -586,6 +586,26 @@ what OpenAI has no words for, like `citations` on a document. An OpenAI `file_id
 be read by Anthropic and is refused before the call. With privacy on, the text parts are
 redacted like any other content; a picture or a PDF goes as it is.
 
+### Which words each source backs
+
+Hand Claude a document with `citations` on, or `search_result` blocks, and the answer
+comes back split at the citations. `->content` is still the whole answer; `->segments`
+is the same text in pieces, each with its citations as Anthropic sent them, so a screen
+can show "this sentence, page 2":
+
+```php
+foreach ($response->segments as $segment) {
+    $segment['text'];                          // "0,26 euros por kilómetro, …"
+    $segment['citations'][0]['start_page_number'];  // 2
+    $segment['citations'][0]['cited_text'];    // the words it quotes
+}
+```
+
+`segments` is empty when nothing was cited, and on OpenAI, which cites the whole message
+rather than pieces of it. `AgentLoop` hands both `citations` and `segments` back, with
+the privacy markers restored. Anthropic refuses citations and a `schema` in the same call
+(a 400): ask for one or the other.
+
 ## Testing against it
 
 `FakeChatClient` puts itself in the container, answers what you queued and keeps

@@ -22,6 +22,7 @@ class Response
      * @param int $cacheReadTokens
      * @param string $reasoning
      * @param array $citations
+     * @param array $segments
      * @return void
      */
     public function __construct(
@@ -62,6 +63,19 @@ class Response
          * @var array<int, array{title?: string, url?: string, text?: string}>
          */
         public readonly array $citations = [],
+
+        /**
+         * The answer in the pieces it was cited by, each with its citations as the provider
+         * sent them: the document, the page or the characters, the quoted text.
+         *
+         * `citations` above says where it got things; this says which words each source
+         * backs, which is what a screen showing "this sentence, page 3" needs. Concatenated,
+         * the texts are `content`. Empty when nothing was cited, and on OpenAI, which hangs
+         * its citations off the whole message rather than off pieces of it.
+         *
+         * @var array<int, array{text: string, citations: array<int, array<string, mixed>>}>
+         */
+        public readonly array $segments = [],
     ) {}
 
     /**
