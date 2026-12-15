@@ -5,10 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    # Weekly run, so a new Laravel or PHP release that breaks the package
-    # shows up here instead of in someone's application.
-    - cron: '0 6 * * 1'
   workflow_dispatch:
 
 jobs:
