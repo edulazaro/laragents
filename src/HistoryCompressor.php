@@ -250,9 +250,17 @@ class HistoryCompressor
     }
 
     /**
+     * @param ChatSession $session
+     * @param string $systemPrompt
+     * @param int|null $keepFrom A message id. Everything from it on goes verbatim, however
+     *                           long, as if it were among the recent turns: for an exchange
+     *                           still running that a summary must not cut in half, such as
+     *                           a reading in two parts with questions in between. Older
+     *                           turns are summarised as usual. Null keeps only the recent
+     *                           ones, as before.
      * @return array messages ready to send
      */
-    public function buildHistory(ChatSession $session, string $systemPrompt): array
+    public function buildHistory(ChatSession $session, string $systemPrompt, ?int $keepFrom = null): array
     {
         $maxHistoryTokens = (int) config('laragents.chat.max_history_tokens', 6000);
         $recentMin = (int) config('laragents.chat.recent_messages_min', 4);
@@ -284,7 +292,8 @@ class HistoryCompressor
         }
 
         $total = $all->count();
-        $recentCount = min($recentMin, $total);
+        $kept = $keepFrom === null ? 0 : $all->filter(fn ($m) => $m->id >= $keepFrom)->count();
+        $recentCount = min(max($recentMin, $kept), $total);
         $recent = $all->slice($total - $recentCount)->values();
         $older = $all->slice(0, $total - $recentCount)->values();
 
