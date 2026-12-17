@@ -44,11 +44,16 @@ final class ModelCapabilities
     private const NO_TEMPERATURE = ['claude-opus-4-8'];
 
     /**
-     * Families that refuse function tools on /v1/chat/completions unless reasoning is
+     * Models that refuse function tools on /v1/chat/completions unless reasoning is
      * explicitly OFF. Omitting the parameter is not the same as sending 'none': the model
      * applies its own default and the call is rejected.
+     *
+     * Not the whole gpt-6 range, and on purpose. gpt-6.1-sol and gpt-6.2-sol do not
+     * accept 'none' at all (only 'low' to 'xhigh'), and with any of those they refuse
+     * tools on this endpoint, so sending them 'none' trades one 400 for another. Tools on
+     * those models need /v1/responses, which this client does not speak.
      */
-    private const TOOLS_NEED_REASONING_OFF = ['gpt-5.6'];
+    private const TOOLS_NEED_REASONING_OFF = ['gpt-5.6', 'gpt-6.1-terra', 'gpt-6-luna'];
 
     /**
      * Whether tools on this model require `reasoning_effort: 'none'`.
@@ -57,6 +62,11 @@ final class ModelCapabilities
      * 400 with "Function tools with reasoning_effort are not supported ... in
      * /v1/chat/completions" when tools are sent and the parameter is absent, and 200 when
      * it is present and set to 'none'. Neither rejects tools on its own.
+     *
+     * gpt-6.1-terra and gpt-6-luna, measured the same way on 17 Dec 2026: 400 with the
+     * parameter absent or set to 'low', 'medium' or 'high', 400 on 'minimal' (not a value
+     * they take), and 200 with the tool call on 'none', `temperature` and
+     * `max_completion_tokens` included.
      *
      * @param string $model
      * @return bool
