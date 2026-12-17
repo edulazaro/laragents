@@ -166,6 +166,28 @@ estimated) logs `laragents: persistent tool result is large` when it is stored.
 
 Default `false`, which is what this package always did.
 
+## Keeping a running exchange out of the summary
+
+Once the history outgrows `max_history_tokens`, `HistoryCompressor` folds the older turns into
+a summary and sends the last `recent_messages_min` (4) word for word. That is the right cut for
+most chats, and the wrong one for an exchange that is still running and longer than four
+messages: a reading in two parts with questions in between, a form filled in over several
+turns. Its first half can be summarised while the second is still being written on top of it.
+
+Pass the id of the message where that exchange started:
+
+```php
+$history = $compressor->buildHistory($session, $systemPrompt, keepFrom: $question->id);
+```
+
+Everything from that message on goes word for word, however long, as if it were among the
+recent turns, and only what came before is summarised. When the kept part alone is over the
+budget it still goes whole: the budget is overrun rather than the exchange cut in half. Null,
+the default, keeps only the recent turns, as before.
+
+Which message starts the exchange is the application's call, not the package's: in a tarot
+chat it is the querent's message that led to the last hand dealt.
+
 ## Memory
 
 Three axes, and keeping them apart is what makes it reusable:
